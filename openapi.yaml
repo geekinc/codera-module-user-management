@@ -1,0 +1,755 @@
+openapi: 3.0.3
+info:
+  title: User Management API
+  version: 1.0.0
+  description: >-
+    Cognito-backed user management module providing signup, login, password management, and admin user operations. All
+    authenticated endpoints require a Bearer token (Cognito access_token) in the Authorization header.
+
+
+    All paths are prefixed with `/user-management` when the module is deployed behind the shared modules API Gateway.
+servers:
+  - url: '{baseUrl}/prod'
+    variables:
+      baseUrl:
+        default: https://{api-id}.execute-api.{region}.amazonaws.com
+        description: Shared modules gateway URL or custom domain
+components:
+  securitySchemes:
+    CognitoAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Cognito access_token obtained from the POST /auth/login response. Pass as: Authorization: Bearer <access_token>'
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+paths:
+  /user-management/auth/signup:
+    post:
+      summary: Register a new user
+      description: >-
+        Creates a new user in the Cognito user pool. When self-registration is enabled, no authentication is required.
+        When disabled, a Bearer token from an admin user is required.
+      operationId: signup
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: User email address
+                password:
+                  type: string
+                  format: password
+                  description: User password
+                name:
+                  type: string
+                  description: User display name
+            example:
+              email: user@example.com
+              password: SecureP@ss1
+              name: Jane Doe
+      responses:
+        '200':
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - user_sub
+                properties:
+                  message:
+                    type: string
+                    example: User created
+                  user_sub:
+                    type: string
+                    description: Cognito user sub (unique identifier)
+                    example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        '400':
+          description: Validation error — email and password are required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Email and password are required
+        '403':
+          description: Self-registration disabled and caller is not an admin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Only administrators can create users
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/login:
+    post:
+      summary: Authenticate a user
+      description: >-
+        Authenticates a user with email and password using Cognito USER_PASSWORD_AUTH flow. Returns JWT tokens on
+        success.
+      operationId: login
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: User email address
+                password:
+                  type: string
+                  format: password
+                  description: User password
+            example:
+              email: user@example.com
+              password: SecureP@ss1
+      responses:
+        '200':
+          description: Authentication successful
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - access_token
+                  - id_token
+                  - refresh_token
+                  - expires_in
+                properties:
+                  access_token:
+                    type: string
+                    description: JWT access token for API authorization
+                  id_token:
+                    type: string
+                    description: JWT ID token containing user claims
+                  refresh_token:
+                    type: string
+                    description: Token used to obtain new access tokens
+                  expires_in:
+                    type: integer
+                    description: Token lifetime in seconds
+                    example: 3600
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Email and password are required
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Invalid email or password
+        '403':
+          description: User not confirmed or password reset required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: User is not confirmed
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/refresh:
+    post:
+      summary: Refresh access token
+      description: Exchanges a refresh token for new access and ID tokens using Cognito REFRESH_TOKEN_AUTH flow.
+      operationId: refreshToken
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - refresh_token
+              properties:
+                refresh_token:
+                  type: string
+                  description: Refresh token from a previous login
+            example:
+              refresh_token: eyJjdHkiOiJKV1QiLC...
+      responses:
+        '200':
+          description: Tokens refreshed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - access_token
+                  - id_token
+                  - expires_in
+                properties:
+                  access_token:
+                    type: string
+                    description: New JWT access token
+                  id_token:
+                    type: string
+                    description: New JWT ID token
+                  expires_in:
+                    type: integer
+                    description: Token lifetime in seconds
+                    example: 3600
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Refresh token is required
+        '401':
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Invalid or expired refresh token
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/forgot-password:
+    post:
+      summary: Initiate password reset
+      description: >-
+        Sends a verification code to the user's email for password reset. Always returns success to avoid leaking
+        whether the email exists.
+      operationId: forgotPassword
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: Email address of the account to reset
+            example:
+              email: user@example.com
+      responses:
+        '200':
+          description: Verification code sent (returned regardless of whether the email exists)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: Verification code sent
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Email is required
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/confirm-forgot-password:
+    post:
+      summary: Confirm password reset
+      description: Completes the password reset flow by verifying the code sent to the user's email and setting a new password.
+      operationId: confirmForgotPassword
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - code
+                - new_password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: Email address of the account
+                code:
+                  type: string
+                  description: Verification code received via email
+                new_password:
+                  type: string
+                  format: password
+                  description: New password to set
+            example:
+              email: user@example.com
+              code: '123456'
+              new_password: NewSecureP@ss1
+      responses:
+        '200':
+          description: Password reset successful
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: Password reset successful
+        '400':
+          description: Validation error or invalid/expired code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Invalid verification code
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/me:
+    get:
+      summary: Get current user profile
+      description: Returns the authenticated user's profile information from Cognito.
+      operationId: getMe
+      tags:
+        - Authentication
+      security:
+        - CognitoAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - user_id
+                  - email
+                  - email_verified
+                properties:
+                  user_id:
+                    type: string
+                    description: Cognito user sub
+                    example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                  email:
+                    type: string
+                    format: email
+                    example: user@example.com
+                  name:
+                    type: string
+                    nullable: true
+                    description: User display name
+                    example: Jane Doe
+                  email_verified:
+                    type: boolean
+                    example: true
+                  created_at:
+                    type: string
+                    format: date-time
+                    example: '2025-01-15T10:30:00.000Z'
+        '401':
+          description: Missing or invalid Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Unauthorized
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/change-password:
+    post:
+      summary: Change password
+      description: Changes the authenticated user's password. Requires the current password for verification.
+      operationId: changePassword
+      tags:
+        - Authentication
+      security:
+        - CognitoAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - previous_password
+                - proposed_password
+              properties:
+                previous_password:
+                  type: string
+                  format: password
+                  description: Current password
+                proposed_password:
+                  type: string
+                  format: password
+                  description: New password to set
+            example:
+              previous_password: OldSecureP@ss1
+              proposed_password: NewSecureP@ss1
+      responses:
+        '200':
+          description: Password changed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: Password changed
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Previous password and proposed password are required
+        '401':
+          description: Incorrect previous password or missing token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Incorrect previous password
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Too many requests, please try again later
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/users:
+    get:
+      summary: List users (admin)
+      description: >-
+        Lists all users in the Cognito user pool. Requires admin group membership (cognito:groups contains "admin" or
+        "Admins").
+      operationId: listUsers
+      tags:
+        - User Administration
+      security:
+        - CognitoAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 60
+            default: 25
+          description: Maximum number of users to return (capped at 60)
+        - name: paginationToken
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Pagination token from a previous response
+      responses:
+        '200':
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - users
+                  - pagination_token
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id:
+                          type: string
+                          description: Cognito user sub
+                        email:
+                          type: string
+                          format: email
+                        name:
+                          type: string
+                          nullable: true
+                        status:
+                          type: string
+                          description: Cognito user status
+                          enum:
+                            - CONFIRMED
+                            - UNCONFIRMED
+                            - FORCE_CHANGE_PASSWORD
+                            - RESET_REQUIRED
+                            - ARCHIVED
+                            - COMPROMISED
+                            - UNKNOWN
+                        created_at:
+                          type: string
+                          format: date-time
+                  pagination_token:
+                    type: string
+                    nullable: true
+                    description: Token for fetching the next page, or null if no more results
+              example:
+                users:
+                  - user_id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    email: user@example.com
+                    name: Jane Doe
+                    status: CONFIRMED
+                    created_at: '2025-01-15T10:30:00.000Z'
+                pagination_token: null
+        '401':
+          description: Missing or invalid Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Unauthorized
+        '403':
+          description: Caller is not in the admin group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Admin access required
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/users/{userId}:
+    get:
+      summary: Get user details (admin)
+      description: Returns detailed information for a specific user. Requires admin group membership.
+      operationId: getUser
+      tags:
+        - User Administration
+      security:
+        - CognitoAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Cognito user sub or username
+      responses:
+        '200':
+          description: User details
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - user_id
+                  - email
+                  - email_verified
+                properties:
+                  user_id:
+                    type: string
+                    description: Cognito user sub
+                    example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                  email:
+                    type: string
+                    format: email
+                    example: user@example.com
+                  name:
+                    type: string
+                    nullable: true
+                    example: Jane Doe
+                  email_verified:
+                    type: boolean
+                    example: true
+                  status:
+                    type: string
+                    description: Cognito user status
+                    example: CONFIRMED
+                  created_at:
+                    type: string
+                    format: date-time
+                    example: '2025-01-15T10:30:00.000Z'
+        '401':
+          description: Missing or invalid Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Unauthorized
+        '403':
+          description: Caller is not in the admin group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Admin access required
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: User not found
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+    delete:
+      summary: Delete user (admin)
+      description: Permanently deletes a user from the Cognito user pool. Requires admin group membership.
+      operationId: deleteUser
+      tags:
+        - User Administration
+      security:
+        - CognitoAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Cognito user sub or username
+      responses:
+        '200':
+          description: User deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: User deleted
+        '401':
+          description: Missing or invalid Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Unauthorized
+        '403':
+          description: Caller is not in the admin group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Admin access required
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: User not found
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error

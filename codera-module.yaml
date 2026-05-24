@@ -1,0 +1,74 @@
+version: "1.0"
+module:
+  name: user-management
+  description: Add user signup, login, and management APIs for your custom portal.
+  icon: shield
+runtime: nodejs20.x
+build:
+  command: npm ci && npm run build
+  output: dist
+endpoints:
+  - method: POST
+    path: /auth/signup
+    handler: handlers/signup
+    auth: none
+    description: Register a new user
+  - method: POST
+    path: /auth/login
+    handler: handlers/login
+    auth: none
+    description: Authenticate a user
+  - method: POST
+    path: /auth/refresh
+    handler: handlers/refresh
+    auth: none
+    description: Refresh access token
+  - method: POST
+    path: /auth/forgot-password
+    handler: handlers/forgot-password
+    auth: none
+    description: Initiate password reset
+  - method: POST
+    path: /auth/confirm-forgot-password
+    handler: handlers/confirm-forgot-password
+    auth: none
+    description: Confirm password reset
+  - method: GET
+    path: /auth/me
+    handler: handlers/me
+    auth: cognito
+    description: Get current user profile
+  - method: POST
+    path: /auth/change-password
+    handler: handlers/change-password
+    auth: cognito
+    description: Change password
+  - method: GET
+    path: /users
+    handler: handlers/users-crud
+    auth: cognito
+    description: List users (admin)
+  - method: GET
+    path: /users/{userId}
+    handler: handlers/users-crud
+    auth: cognito
+    description: Get user details
+  - method: DELETE
+    path: /users/{userId}
+    handler: handlers/users-crud
+    auth: cognito
+    description: Delete user
+config:
+  - key: allow_self_registration
+    label: Allow Self-Registration
+    type: boolean
+    required: false
+    description: Allow users to sign up without an admin invitation
+    default: true
+  - key: require_email_verification
+    label: Require Email Verification
+    type: boolean
+    required: false
+    description: Require users to verify their email address
+    default: true
+openapi_spec: openapi.yaml
