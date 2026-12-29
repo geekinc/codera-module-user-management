@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: User Management API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     Cognito-backed user management module providing signup, login, password management, and admin user operations. All
     authenticated endpoints require a Bearer token (Cognito access_token) in the Authorization header.
@@ -29,6 +29,48 @@ components:
       properties:
         message:
           type: string
+    AuthTokens:
+      type: object
+      required:
+        - access_token
+        - id_token
+        - refresh_token
+        - expires_in
+      properties:
+        access_token:
+          type: string
+          description: JWT access token for API authorization
+        id_token:
+          type: string
+          description: JWT ID token containing user claims
+        refresh_token:
+          type: string
+          description: Token used to obtain new access tokens
+        expires_in:
+          type: integer
+          description: Token lifetime in seconds
+          example: 3600
+    NewPasswordChallenge:
+      type: object
+      required:
+        - challenge
+        - session
+        - email
+      properties:
+        challenge:
+          type: string
+          enum:
+            - NEW_PASSWORD_REQUIRED
+          description: The user must set a new password before tokens are issued
+        session:
+          type: string
+          description: >-
+            Opaque Cognito session for POST /auth/complete-new-password. Short-lived (Cognito expires it after a few
+            minutes); treat it like a credential and do not log or store it.
+        email:
+          type: string
+          format: email
+          description: The email the user signed in with; send it back unchanged
 paths:
   /user-management/auth/signup:
     post:
@@ -111,7 +153,12 @@ paths:
       summary: Authenticate a user
       description: >-
         Authenticates a user with email and password using Cognito USER_PASSWORD_AUTH flow. Returns JWT tokens on
-        success.
+        success. A user created by invitation (for example the module's creator, added to the `admin` group of a
+        pool the platform creates) signs in the first time with the temporary password from the invitation e-mail;
+        Cognito then requires a new password, and this endpoint returns HTTP 200 with `challenge:
+        NEW_PASSWORD_REQUIRED`, a `session` and the `email` instead of tokens. Send those, with the new password, to
+        `POST /user-management/auth/complete-new-password` to get the tokens. Tell the two 200 bodies apart by the
+        presence of `challenge`.
       operationId: login
       tags:
         - Authentication
@@ -138,30 +185,29 @@ paths:
               password: SecureP@ss1
       responses:
         '200':
-          description: Authentication successful
+          description: >-
+            Authentication successful (tokens), or the user must set a new password first (NEW_PASSWORD_REQUIRED
+            challenge — first sign-in of an invited user)
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - access_token
-                  - id_token
-                  - refresh_token
-                  - expires_in
-                properties:
-                  access_token:
-                    type: string
-                    description: JWT access token for API authorization
-                  id_token:
-                    type: string
-                    description: JWT ID token containing user claims
-                  refresh_token:
-                    type: string
-                    description: Token used to obtain new access tokens
-                  expires_in:
-                    type: integer
-                    description: Token lifetime in seconds
-                    example: 3600
+                oneOf:
+                  - $ref: '#/components/schemas/AuthTokens'
+                  - $ref: '#/components/schemas/NewPasswordChallenge'
+              examples:
+                tokens:
+                  summary: Signed in
+                  value:
+                    access_token: eyJraWQiOi...
+                    id_token: eyJraWQiOi...
+                    refresh_token: eyJjdHkiOi...
+                    expires_in: 3600
+                newPasswordRequired:
+                  summary: First sign-in with a temporary password
+                  value:
+                    challenge: NEW_PASSWORD_REQUIRED
+                    session: AYABeC1-example-session-value...
+                    email: admin@example.com
         '400':
           description: Validation error
           content:
@@ -179,13 +225,106 @@ paths:
               example:
                 message: Invalid email or password
         '403':
-          description: User not confirmed or password reset required
+          description: >-
+            User not confirmed, password reset required, or Cognito asked for a sign-in step this module does not
+            answer (for example MFA)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 message: User is not confirmed
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Internal server error
+  /user-management/auth/complete-new-password:
+    post:
+      summary: Set a new password on first sign-in
+      description: >-
+        Answers the NEW_PASSWORD_REQUIRED challenge returned by POST /user-management/auth/login (first sign-in of a
+        user created by invitation, with the temporary password from the invitation e-mail). Sets the new password
+        with Cognito RespondToAuthChallenge and returns the same tokens as a normal login. If the session has expired,
+        sign in again with the temporary password to get a new one.
+      operationId: completeNewPassword
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - session
+                - new_password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: The `email` from the login challenge response
+                session:
+                  type: string
+                  minLength: 20
+                  maxLength: 2048
+                  description: The `session` from the login challenge response
+                new_password:
+                  type: string
+                  format: password
+                  description: The new password; must meet the user pool's password policy
+            example:
+              email: admin@example.com
+              session: AYABeC1-example-session-value...
+              new_password: N3w-SecureP@ss
+      responses:
+        '200':
+          description: New password set; signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '400':
+          description: Validation error, malformed session, or the new password does not meet the password policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missingFields:
+                  value:
+                    message: Email, session, and new_password are required
+                passwordPolicy:
+                  value:
+                    message: 'Password does not conform to policy: Password not long enough'
+        '401':
+          description: The session is invalid or has expired, or does not belong to this email — sign in again
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Sign-in session is invalid or has expired; sign in again with POST /auth/login
+        '403':
+          description: Cognito asked for a further sign-in step this module does not answer (for example MFA)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Sign-in requires a step this module does not support (SOFTWARE_TOKEN_MFA)
+        '429':
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Too many requests, please try again later
         '500':
           description: Internal server error
           content:
