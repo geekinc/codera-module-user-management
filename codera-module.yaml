@@ -3,7 +3,7 @@ module:
   name: user-management
   description: Add user signup, login, and management APIs for your custom portal.
   icon: shield
-runtime: nodejs20.x
+runtime: nodejs22.x
 build:
   command: npm ci && npm run build
   output: dist
@@ -17,7 +17,12 @@ endpoints:
     path: /auth/login
     handler: handlers/login
     auth: none
-    description: Authenticate a user
+    description: Authenticate a user (returns a NEW_PASSWORD_REQUIRED challenge on an invited user's first sign-in)
+  - method: POST
+    path: /auth/complete-new-password
+    handler: handlers/complete-new-password
+    auth: none
+    description: Set a new password on first sign-in and get tokens
   - method: POST
     path: /auth/refresh
     handler: handlers/refresh
@@ -71,4 +76,13 @@ config:
     required: false
     description: Require users to verify their email address
     default: true
+resources:
+  # The project's user pool (shared with the workflow portal). The platform
+  # uses the project's pool if there is one, and creates it with this config
+  # if there is none. It is never owned by the module: removing the module
+  # keeps the pool and its users.
+  - name: users
+    type: cognito_user_pool
+    config:
+      self_registration: true
 openapi_spec: openapi.yaml
