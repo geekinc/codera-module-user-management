@@ -62,8 +62,8 @@ On each build the platform picks the pool in this order:
    with self sign-up on (`self_registration: true`).
 
 An existing pool is never changed: if the project's pool was created with self sign-up off,
-it stays off (you can turn it on in the project's Resources tab). The build log warns when
-the declaration and the pool disagree.
+it stays off, and `POST /auth/signup` is admin-only until you turn self-registration on in the
+project's Resources tab.
 
 Because the pool belongs to the project, **removing the module keeps the pool and all its users.**
 
@@ -98,7 +98,8 @@ To sign in with the invitation's temporary password, call the module's API direc
    The response has the same tokens as a normal login (`access_token`, `id_token`, `refresh_token`, `expires_in`).
 
 The session lasts a few minutes; if step 2 answers 401, repeat step 1. The temporary password itself
-also expires (after 7 days by default); after that, the invitation has to be sent again.
+also expires (after 7 days by default); after that, an administrator has to send a new one (for example
+from the AWS Cognito console).
 After step 2, sign in normally with `POST /auth/login`. A client app should do the same: when the
 login response has a `challenge` field, ask the user for a new password and call
 `POST /auth/complete-new-password`.
