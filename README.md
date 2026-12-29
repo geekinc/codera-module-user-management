@@ -41,6 +41,21 @@ openapi.yaml        — OpenAPI 3.0 specification
   If the pool is admin-only, `POST /auth/signup` without an admin token fails even with this set to `true`.
 - `require_email_verification` (boolean) — Require users to verify their email address
 
+## Calling the authenticated endpoints
+
+Endpoints with `auth: cognito` (`/auth/me`, `/auth/change-password`, `/users`, `/users/{userId}`) sit
+behind the API's Cognito authorizer, which accepts only the **ID token**:
+
+```
+Authorization: Bearer <id_token>
+```
+
+An access token in `Authorization` gets 401 from API Gateway. `POST /auth/change-password` also needs
+the **access token**, because Cognito's ChangePassword only accepts that one: send it in the body,
+`{ "previous_password": "...", "proposed_password": "...", "access_token": "<access_token>" }`, from the
+same sign-in as the ID token. `POST /auth/signup` with self-registration off has no authorizer; there the
+admin's **access token** goes in `Authorization`.
+
 ## The user pool
 
 The module does not own a user pool. `codera-module.yaml` declares one:
